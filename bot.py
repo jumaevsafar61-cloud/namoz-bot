@@ -1,7 +1,29 @@
 import telebot
 import requests
 import os
+import http.server
+import socketserver
+import threading
 from telebot import types
+
+# Render сервери уйқуга кетмаслиги учун мини-веб-сервер
+class HealthCheckHandler(http.server.SimpleHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-type", "text/html")
+        self.end_headers()
+        self.wfile.write(b"Bot 24/7 faol ishlamoqda!")
+
+    def log_message(self, format, *args):
+        return  # Консолни ортиқча логлар билан тўлдирмаслик
+
+def run_web_server():
+    port = int(os.environ.get("PORT", 8080))
+    with socketserver.TCPServer(("", port), HealthCheckHandler) as httpd:
+        httpd.serve_forever()
+
+# Веб-серверни алоҳида оқимда (thread) ишга тушириш
+threading.Thread(target=run_web_server, daemon=True).start()
 
 # Сизнинг бот токенингиз
 TOKEN = '8826819885:AAFuOjgp0bXVb2bUa4owfnSIaxKUNee87jU'
@@ -40,7 +62,7 @@ REGIONS = {
 # Самарқанд вилояти ичидаги 10 та ҳудуд ва Мойбулоқ қишлоғининг GPS координаталари
 SAMARKAND_PLACES = {
     "Самарқанд шаҳри": {"lat": 39.6542, "lng": 66.9597},
-    "Мойбулоқ": {"lat": 39.8492, "lng": 67.3512}, # Сизнинг Мойбулоқ қишлоғингиз
+    "Мойбулоқ": {"lat": 39.8492, "lng": 67.3512}, 
     "Каттақўрғон": {"lat": 39.8978, "lng": 66.2625},
     "Ургут": {"lat": 39.4053, "lng": 67.2475},
     "Булунғур": {"lat": 39.7608, "lng": 67.2758},
@@ -51,7 +73,6 @@ SAMARKAND_PLACES = {
     "Пайариқ": {"lat": 39.9936, "lng": 66.8525}
 }
 
-# 1. Асосий вилоятлар менюси (Самарқанд тугмаси билан)
 def get_main_keyboard():
     keyboard = types.ReplyKeyboardMarkup(row_width=2, resize_keyboard=True)
     buttons = [types.KeyboardButton(text=name) for name in REGIONS.values()]
@@ -59,7 +80,6 @@ def get_main_keyboard():
     keyboard.add(*buttons)
     return keyboard
 
-# 2. Самарқанд туманлари ва Мойбулоқ ички менюси
 def get_samarkand_keyboard():
     keyboard = types.ReplyKeyboardMarkup(row_width=2, resize_keyboard=True)
     buttons = [types.KeyboardButton(text=name) for name in SAMARKAND_PLACES.keys()]
@@ -76,7 +96,6 @@ def send_welcome(message):
     )
     bot.send_message(message.chat.id, welcome_text, reply_markup=get_main_keyboard())
 
-# Статистикани кўриш
 @bot.message_handler(commands=['stat'])
 def show_stat(message):
     if os.path.exists(DB_FILE):
@@ -90,7 +109,6 @@ def show_stat(message):
 def handle_messages(message):
     user_choice = message.text
 
-    # Самарқанд босилса
     if user_choice == "Самарқанд":
         bot.send_message(
             message.chat.id, 
@@ -99,7 +117,6 @@ def handle_messages(message):
         )
         return
 
-    # Орқага қайтиш босилса
     elif user_choice == "⬅️ Орқага":
         bot.send_message(
             message.chat.id, 
@@ -108,7 +125,6 @@ def handle_messages(message):
         )
         return
 
-    # Самарқанд ва Мойбулоқ босилса
     elif user_choice in SAMARKAND_PLACES:
         place_data = SAMARKAND_PLACES[user_choice]
         try:
@@ -143,7 +159,6 @@ def handle_messages(message):
             bot.send_message(message.chat.id, f"❌ Намоз вақтларини ҳисоблашда хатолик бўлди: {e}")
         return
 
-    # Бошқа вилоятлар босилса
     else:
         city_en = None
         for en_name, uz_name in REGIONS.items():
@@ -185,5 +200,5 @@ def handle_messages(message):
         else:
             bot.send_message(message.chat.id, "Илтимос, менюдаги тугмалардан фойдаланинг! 👇", reply_markup=get_main_keyboard())
 
-print("Намоз боти муваффақиятли ишга тушди...")
+print("Намоз боти ва мини-веб-сервер муваффақиятли ишга тушди...")
 bot.infinity_polling()

@@ -1,91 +1,189 @@
 import telebot
-from telebot import types
+import requests
 import os
-import time
+from telebot import types
 
-# Сизнинг ҳақиқий намоз ботингиз калити (TOKEN)
+# Сизнинг бот токенингиз
 TOKEN = '8826819885:AAFuOjgp0bXVb2bUa4owfnSIaxKUNee87jU'
 bot = telebot.TeleBot(TOKEN)
 
-def get_offline_times(shahar):
-    lt = time.localtime()
-    kun = lt.tm_mday
-    oy = lt.tm_mon
-    
-    sana_matni = f"{kun}-июль" if oy == 7 else f"{kun}-август" if oy == 8 else f"{kun}-сентябрь"
-    hafta_kunlari = ["Душанба", "Сешанба", "Чоршанба", "Пайшанба", "Жума", "Шакар", "Якшанба"]
-    hafta_kuni = hafta_kunlari[lt.tm_wday]
+# Фойдаланувчиларни сақлаш учун файл
+DB_FILE = "users_namoz.txt"
 
-    if oy == 7:
-        return {
-            "sana": sana_matni, "kun": hafta_kuni,
-            "tong": "03:48", "quyosh": "05:23", "peshin": "12:44", "asr": "17:37", "shom": "19:59", "hufton": "21:30"
-        }
-    elif oy == 8:
-        if kun <= 10:
-            return {
-                "sana": sana_matni, "kun": hafta_kuni,
-                "tong": "03:55", "quyosh": "05:29", "peshin": "12:44", "asr": "17:32", "shom": "19:49", "hufton": "21:18"
-            }
-        elif kun <= 20:
-            return {
-                "sana": sana_matni, "kun": hafta_kuni,
-                "tong": "04:05", "quyosh": "05:37", "peshin": "12:42", "asr": "17:25", "shom": "19:36", "hufton": "21:04"
-            }
-        else:
-            return {
-                "sana": sana_matni, "kun": hafta_kuni,
-                "tong": "04:15", "quyosh": "05:46", "peshin": "12:40", "asr": "17:16", "shom": "19:20", "hufton": "20:48"
-            }
+def save_user(user_id):
+    if not os.path.exists(DB_FILE):
+        with open(DB_FILE, "w") as f:
+            f.write(str(user_id) + "\n")
     else:
-        return {
-            "sana": sana_matni, "kun": hafta_kuni,
-            "tong": "04:28", "quyosh": "05:58", "peshin": "12:34", "asr": "17:03", "shom": "18:59", "hufton": "20:26"
-        }
+        with open(DB_FILE, "r") as f:
+            users = f.read().splitlines()
+        if str(user_id) not in users:
+            with open(DB_FILE, "a") as f:
+                f.write(str(user_id) + "\n")
+
+# Асосий вилоятлар рўйхати
+REGIONS = {
+    "Tashkent": "Тошкент",
+    "Andijan": "Андижон",
+    "Namangan": "Наманган",
+    "Fergana": "Фарғона",
+    "Bukhara": "Бухоро",
+    "Khiva": "Хива",
+    "Karshi": "Қарши",
+    "Termez": "Термиз",
+    "Jizzakh": "Жиззах",
+    "Gulistan": "Гулистон",
+    "Navoiy": "Навоий",
+    "Nukus": "Нукус"
+}
+
+# Самарқанд вилояти ичидаги 10 та ҳудуд ва Мойбулоқ қишлоғининг GPS координаталари
+SAMARKAND_PLACES = {
+    "Самарқанд шаҳри": {"lat": 39.6542, "lng": 66.9597},
+    "Мойбулоқ": {"lat": 39.8492, "lng": 67.3512}, # Сизнинг Мойбулоқ қишлоғингиз
+    "Каттақўрғон": {"lat": 39.8978, "lng": 66.2625},
+    "Ургут": {"lat": 39.4053, "lng": 67.2475},
+    "Булунғур": {"lat": 39.7608, "lng": 67.2758},
+    "Жомбой": {"lat": 39.6975, "lng": 67.0894},
+    "Иштихон": {"lat": 40.1175, "lng": 66.4856},
+    "Пастдарғом": {"lat": 39.7003, "lng": 66.7847},
+    "Оқдарё": {"lat": 39.7686, "lng": 66.8622},
+    "Пайариқ": {"lat": 39.9936, "lng": 66.8525}
+}
+
+# 1. Асосий вилоятлар менюси (Самарқанд тугмаси билан)
+def get_main_keyboard():
+    keyboard = types.ReplyKeyboardMarkup(row_width=2, resize_keyboard=True)
+    buttons = [types.KeyboardButton(text=name) for name in REGIONS.values()]
+    buttons.insert(1, types.KeyboardButton(text="Самарқанд"))
+    keyboard.add(*buttons)
+    return keyboard
+
+# 2. Самарқанд туманлари ва Мойбулоқ ички менюси
+def get_samarkand_keyboard():
+    keyboard = types.ReplyKeyboardMarkup(row_width=2, resize_keyboard=True)
+    buttons = [types.KeyboardButton(text=name) for name in SAMARKAND_PLACES.keys()]
+    keyboard.add(*buttons)
+    keyboard.add(types.KeyboardButton(text="⬅️ Орқага"))
+    return keyboard
 
 @bot.message_handler(commands=['start'])
 def send_welcome(message):
+    save_user(message.from_user.id)
     welcome_text = (
-        "🇺🇿 Мойбулоқ намоз вақтлари ботига хуш келибсиз! 🕌\n\n"
-        "Намоз вақтларини билиш учун туман номини ёзиб юборинг.\n"
-        "Масалан: **Мойбулоқ** ёки **Каттақўрғон**"
+        "🕋 Ассалому алайкум! \"МОЙБУЛОҚ намоз вақтлари\" ботига хуш келибсиз.\n\n"
+        "Намоз вақтларини билиш учун қуйидаги менюдан вилоятингизни танланг: 👇"
     )
-    try:
-        bot.reply_to(message, welcome_text)
-    except:
-        pass
+    bot.send_message(message.chat.id, welcome_text, reply_markup=get_main_keyboard())
+
+# Статистикани кўриш
+@bot.message_handler(commands=['stat'])
+def show_stat(message):
+    if os.path.exists(DB_FILE):
+        with open(DB_FILE, "r") as f:
+            count = len(f.read().splitlines())
+        bot.reply_to(message, f"📊 Ботингиз аъзолари сони: {count} та")
+    else:
+        bot.reply_to(message, "📊 Ҳозирча аъзолар йўқ.")
 
 @bot.message_handler(func=lambda message: True)
-def handle_message(message):
-    text = message.text.strip().lower()
-    
-    if "мойбулоқ" in text or "moybuloq" in text:
-        nomi = "Мойбулоқ"
-    elif "каттақўрғон" in text or "kattaqorgon" in text:
-        nomi = "Каттақўрғон"
-    else:
-        try:
-            bot.reply_to(message, "🧐 Илтимос, туман номини тўғри ёзинг (Масалан: Мойбулоқ ёки Каттақўрғон)")
-        except:
-            pass
+def handle_messages(message):
+    user_choice = message.text
+
+    # Самарқанд босилса
+    if user_choice == "Самарқанд":
+        bot.send_message(
+            message.chat.id, 
+            "📍 Самарқанд вилояти бўйича ҳудудни танланг: 👇", 
+            reply_markup=get_samarkand_keyboard()
+        )
         return
 
-    times = get_offline_times(nomi)
-    
-    javob = (
-        f"🕌 **{nomi}** учун Намоз вақтлари ({times['sana']}):\n"
-        f"📆 Кун: {times['kun']}\n\n"
-        f"🌅 Тонг (Саҳарлик): **{times['tong']}**\n"
-        f"☀️ Қуёш: **{times['quyosh']}**\n"
-        f" Peshin: **{times['peshin']}**\n"
-        f" Asr: **{times['asr']}**\n"
-        f" Shom (Ифторлик): **{times['shom']}**\n"
-        f" Hufton: **{times['hufton']}**\n\n"
-        f"© Манба: Islom.uz"
-    )
-    try:
-        bot.reply_to(message, javob, parse_mode="Markdown")
-    except:
-        pass
+    # Орқага қайтиш босилса
+    elif user_choice == "⬅️ Орқага":
+        bot.send_message(
+            message.chat.id, 
+            "Асосий менюга қайтдингиз. Вилоятингизни танланг: 👇", 
+            reply_markup=get_main_keyboard()
+        )
+        return
 
+    # Самарқанд ва Мойбулоқ босилса
+    elif user_choice in SAMARKAND_PLACES:
+        place_data = SAMARKAND_PLACES[user_choice]
+        try:
+            url = f"https://api.aladhan.com/v1/timings?latitude={place_data['lat']}&longitude={place_data['lng']}&method=3"
+            response = requests.get(url, timeout=10)
+            data = response.json()
+            
+            timings = data['data']['timings']
+            date_gregorian = data['data']['date']['gregorian']['date']
+            day_name = data['data']['date']['gregorian']['weekday']['en']
+            
+            weekdays = {
+                "Monday": "Душанба", "Tuesday": "Сешанба", "Wednesday": "Чоршанба",
+                "Thursday": "Пайшанба", "Friday": "Жума", "Saturday": "Шанба", "Sunday": "Якшанба"
+            }
+            uz_day = weekdays.get(day_name, day_name)
+            
+            text = (
+                f"🕌 *{user_choice}* учун намоз вақтлари\n"
+                f"📆 Бугун: {date_gregorian} ({uz_day})\n\n"
+                f"🌅 Тонг (Саҳарлик): *{timings['Fajr']}*\n"
+                f"🌞 Қуёш: *{timings['Sunrise']}*\n"
+                f" Peshin: *{timings['Dhuhr']}*\n"
+                f" Asr: *{timings['Asr']}*\n"
+                f" Shom (Ифтор): *{timings['Maghrib']}*\n"
+                f" Xufton: *{timings['Isha']}*\n\n"
+                f"⚠️ *Манба:* Aladhan Global Prayer Times."
+            )
+            bot.send_message(message.chat.id, text, parse_mode="Markdown")
+            
+        except Exception as e:
+            bot.send_message(message.chat.id, f"❌ Намоз вақтларини ҳисоблашда хатолик бўлди: {e}")
+        return
+
+    # Бошқа вилоятлар босилса
+    else:
+        city_en = None
+        for en_name, uz_name in REGIONS.items():
+            if uz_name == user_choice:
+                city_en = en_name
+                break
+                
+        if city_en:
+            try:
+                url = f"https://api.aladhan.com/v1/timingsByCity?city={city_en}&country=Uzbekistan&method=3"
+                response = requests.get(url, timeout=10)
+                data = response.json()
+                
+                timings = data['data']['timings']
+                date_gregorian = data['data']['date']['gregorian']['date']
+                day_name = data['data']['date']['gregorian']['weekday']['en']
+                
+                weekdays = {
+                    "Monday": "Душанба", "Tuesday": "Сешанба", "Wednesday": "Чоршанба",
+                    "Thursday": "Пайшанба", "Friday": "Жума", "Saturday": "Шанба", "Sunday": "Якшанба"
+                }
+                uz_day = weekdays.get(day_name, day_name)
+                
+                text = (
+                    f"🕌 *{user_choice} шаҳри* учун намоз вақтлари\n"
+                    f"📆 Бугун: {date_gregorian} ({uz_day})\n\n"
+                    f"🌅 Тонг (Саҳарлик): *{timings['Fajr']}*\n"
+                    f"🌞 Қуёш: *{timings['Sunrise']}*\n"
+                    f" Peshin: *{timings['Dhuhr']}*\n"
+                    f" Asr: *{timings['Asr']}*\n"
+                    f" Shom (Ифтор): *{timings['Maghrib']}*\n"
+                    f" Xufton: *{timings['Isha']}*\n\n"
+                    f"⚠️ *Манба:* Aladhan Global Prayer Times."
+                )
+                bot.send_message(message.chat.id, text, parse_mode="Markdown")
+                
+            except Exception as e:
+                bot.send_message(message.chat.id, f"❌ Намоз вақтларини олишда хатолик: {e}")
+        else:
+            bot.send_message(message.chat.id, "Илтимос, менюдаги тугмалардан фойдаланинг! 👇", reply_markup=get_main_keyboard())
+
+print("Намоз боти муваффақиятли ишга тушди...")
 bot.infinity_polling()
